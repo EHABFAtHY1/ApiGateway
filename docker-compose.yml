@@ -1,0 +1,83 @@
+version: '3.9'
+
+services:
+  mongo:
+    image: mongo:7
+    restart: unless-stopped
+    ports:
+      - '27017:27017'
+    volumes:
+      - mongo_data:/data/db
+    healthcheck:
+      test: ['CMD', 'mongosh', '--eval', "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  auth-service:
+    build:
+      context: .
+      dockerfile: services/auth-service/Dockerfile
+    restart: unless-stopped
+    ports:
+      - '3001:3001'
+    environment:
+      - NODE_ENV=production
+      - MONGO_URI=mongodb://mongo:27017/api-gateway-demo
+      - AUTH_SERVICE_PORT=3001
+      - JWT_ISSUER=${JWT_ISSUER}
+      - JWT_AUDIENCE=${JWT_AUDIENCE}
+      - JWT_EXPIRES_IN=${JWT_EXPIRES_IN}
+      - JWT_KID=${JWT_KID}
+      - REFRESH_TOKEN_EXPIRES_DAYS=${REFRESH_TOKEN_EXPIRES_DAYS}
+      - PRIVATE_KEY_PATH=/run/secrets/private_pem
+    secrets:
+      - private_pem
+    depends_on:
+      mongo:
+        condition: service_healthy
+
+  users-service:
+    build:
+      context: .
+      dockerfile: services/users-service/Dockerfile
+    restart: unless-stopped
+    ports:
+      - '3002:3002'
+    environment:
+      - NODE_ENV=production
+      - MONGO_URI=mongodb://mongo:27017/api-gateway-demo
+      - USERS_SERVICE_PORT=3002
+    depends_on:
+      mongo:
+        condition: service_healthy
+
+  api-gateway:
+    build:
+      context: .
+      dockerfile: services/api-gateway/Dockerfile
+    restart: unless-stopped
+    ports:
+      - '3000:3000'
+    environment:
+      - NODE_ENV=production
+      - API_GATEWAY_PORT=3000
+      - AUTH_SERVICE_URL=http://auth-service:3001
+      - USERS_SERVICE_URL=http://users-service:3002
+      - JWT_ISSUER=${JWT_ISSUER}
+      - JWT_AUDIENCE=${JWT_AUDIENCE}
+      - PUBLIC_KEY_PATH=/run/secrets/public_pem
+    secrets:
+      - public_pem
+    depends_on:
+      - auth-service
+      - users-service
+
+secrets:
+  private_pem:
+    file: ./keys/private.pem
+  public_pem:
+    file: ./keys/public.pem
+
+volumes:
+  mongo_data:
